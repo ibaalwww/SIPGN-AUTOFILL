@@ -30,7 +30,6 @@ jobs:
             bundleIdPrefix: com.ibaal
             deploymentTarget:
               iOS: "15.0"
-            compatibilityVersion: "Xcode 14.0"
 
           targets:
             SIPGN:
@@ -51,7 +50,7 @@ jobs:
                   CODE_SIGNING_ALLOWED: "NO"
                   GENERATE_INFOPLIST_FILE: "YES"
                   CURRENT_PROJECT_VERSION: "1"
-                  MARKETING_VERSION: "2.6"
+                  MARKETING_VERSION: "2.7"
                   INFOPLIST_KEY_CFBundleDisplayName: "POP SIPGN"
                   INFOPLIST_KEY_NSCameraUsageDescription: "Digunakan untuk mengambil foto dokumentasi ompreng."
                   INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Digunakan untuk memilih foto ompreng dari galeri."
@@ -612,6 +611,7 @@ jobs:
 
       - name: Build Unsigned IPA
         run: |
+          set -o pipefail
           xcodebuild -project SIPGN.xcodeproj \
             -scheme SIPGN \
             -configuration Release \
@@ -620,12 +620,13 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            clean build | tee build.log || (grep -i "error:" build.log && exit 1)
+            clean build | tee build.log
 
-      - name: Package IPA
+      - name: Package & Verify IPA
         run: |
           mkdir -p build/Payload
-          cp -r .build_output/Build/Products/Release-iphoneos/*.app build/Payload/
+          cp -r .build_output/Build/Products/Release-iphoneos/SIPGN.app build/Payload/
+          ls -lh build/Payload/SIPGN.app/SIPGN
           cd build
           zip -r SIPGN-AutoFill.ipa Payload
           cd ..
