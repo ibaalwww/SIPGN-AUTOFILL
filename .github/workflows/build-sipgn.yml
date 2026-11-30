@@ -49,7 +49,7 @@ jobs:
                   CODE_SIGNING_ALLOWED: "NO"
                   GENERATE_INFOPLIST_FILE: "YES"
                   CURRENT_PROJECT_VERSION: "1"
-                  MARKETING_VERSION: "2.8"
+                  MARKETING_VERSION: "3.0"
                   INFOPLIST_KEY_CFBundleDisplayName: "POP SIPGN"
                   INFOPLIST_KEY_NSCameraUsageDescription: "Digunakan untuk mengambil foto dokumentasi ompreng."
                   INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Digunakan untuk memilih foto ompreng dari galeri."
@@ -212,7 +212,7 @@ jobs:
                                           Button {
                                               reloadTrigger = true
                                           } label: {
-                                              Label("Refresh Halaman", systemImage: "arrow.clockwise")
+                                              Label("Hard Refresh Halaman", systemImage: "arrow.clockwise")
                                           }
                                           Button {
                                               showQuickBar = false
@@ -456,7 +456,7 @@ jobs:
                   webView.uiDelegate = self
                   webView.backgroundColor = .white
                   webView.isOpaque = true
-                  webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+                  webView.allowsBackForwardNavigationGestures = true
 
                   view.addSubview(webView)
                   webView.translatesAutoresizingMaskIntoConstraints = false
@@ -483,7 +483,7 @@ jobs:
               }
 
               func reloadPage() {
-                  webView.reload()
+                  webView.reloadFromOrigin()
               }
 
               func runAutoLogin(username: String, password: String, onStatus: @escaping (String) -> Void) {
