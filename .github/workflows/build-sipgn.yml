@@ -453,6 +453,7 @@ jobs:
                   config.websiteDataStore = WKWebsiteDataStore.default()
                   config.allowsInlineMediaPlayback = true
                   config.preferences.javaScriptCanOpenWindowsAutomatically = true
+                  config.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
 
                   let prefs = WKWebpagePreferences()
                   prefs.allowsContentJavaScript = true
@@ -464,7 +465,6 @@ jobs:
                   webView.backgroundColor = .white
                   webView.isOpaque = true
                   webView.allowsBackForwardNavigationGestures = true
-                  webView.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
 
                   view.addSubview(webView)
                   webView.translatesAutoresizingMaskIntoConstraints = false
