@@ -1,0 +1,48 @@
+name: Build SIPGN Final IPA
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build_ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Xcode 16
+        run: sudo xcode-select -s /Applications/Xcode_16.0.app/Contents/Developer
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build Unsigned IPA
+        run: |
+          xcodebuild -project SIPGN.xcodeproj \
+            -scheme SIPGN \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath .build_output \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            clean build
+
+      - name: Package IPA
+        run: |
+          mkdir -p build/Payload
+          cp -r .build_output/Build/Products/Release-iphoneos/*.app build/Payload/
+          cd build
+          zip -r SIPGN-AutoFill.ipa Payload
+          cd ..
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SIPGN-AutoFill-IPA
+          path: build/SIPGN-AutoFill.ipa
