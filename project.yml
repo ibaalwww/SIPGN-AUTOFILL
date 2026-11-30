@@ -1,0 +1,30 @@
+name: SIPGN
+options:
+  bundleIdPrefix: com.ibaal
+  deploymentTarget:
+    iOS: "15.0"
+  compatibilityVersion: "Xcode 14.0"
+
+targets:
+  SIPGN:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: AppSource
+    settings:
+      base:
+        PRODUCT_NAME: "SIPGN"
+        PRODUCT_BUNDLE_IDENTIFIER: "com.ibaal.sipgn.mbg"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_ALLOWED: "NO"
+        GENERATE_INFOPLIST_FILE: "YES"
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "2.4"
+        INFOPLIST_KEY_CFBundleDisplayName: "POP SIPGN"
+        INFOPLIST_KEY_NSCameraUsageDescription: "Digunakan untuk mengambil foto dokumentasi ompreng."
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Digunakan untuk memilih foto ompreng dari galeri."
+        INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
