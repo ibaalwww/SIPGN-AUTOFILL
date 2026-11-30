@@ -44,13 +44,12 @@ jobs:
                   PRODUCT_BUNDLE_IDENTIFIER: "com.ibaal.sipgn.mbg"
                   TARGETED_DEVICE_FAMILY: "1,2"
                   SWIFT_VERSION: "5.0"
-                  SWIFT_STRICT_CONCURRENCY: "minimal"
                   CODE_SIGNING_REQUIRED: "NO"
                   CODE_SIGN_IDENTITY: ""
                   CODE_SIGNING_ALLOWED: "NO"
                   GENERATE_INFOPLIST_FILE: "YES"
                   CURRENT_PROJECT_VERSION: "1"
-                  MARKETING_VERSION: "2.7"
+                  MARKETING_VERSION: "2.8"
                   INFOPLIST_KEY_CFBundleDisplayName: "POP SIPGN"
                   INFOPLIST_KEY_NSCameraUsageDescription: "Digunakan untuk mengambil foto dokumentasi ompreng."
                   INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Digunakan untuk memilih foto ompreng dari galeri."
@@ -74,7 +73,7 @@ jobs:
               var body: some Scene {
                   WindowGroup {
                       MainWebContainer()
-                          .ignoresSafeArea(.edges, edges: .bottom)
+                          .ignoresSafeArea(edges: .bottom)
                   }
               }
           }
@@ -245,7 +244,8 @@ jobs:
                                   } label: {
                                       Image(systemName: "bolt.circle.fill")
                                           .font(.system(size: 38))
-                                          .foregroundStyle(.white, .blue)
+                                          .foregroundColor(.blue)
+                                          .background(Circle().fill(Color.white))
                                           .padding(16)
                                   }
                               }
@@ -334,6 +334,16 @@ jobs:
               }
           }
 
+          final class ImageCollector: @unchecked Sendable {
+              private let lock = NSLock()
+              private(set) var images: [UIImage] = []
+              func append(_ image: UIImage) {
+                  lock.lock()
+                  images.append(image)
+                  lock.unlock()
+              }
+          }
+
           struct MultiPhotoPicker: UIViewControllerRepresentable {
               let maxSelection: Int
               let onPick: ([UIImage]) -> Void
@@ -358,8 +368,7 @@ jobs:
                       picker.dismiss(animated: true)
                       guard !results.isEmpty else { return }
 
-                      let lock = NSLock()
-                      var loadedImages: [UIImage] = []
+                      let collector = ImageCollector()
                       let group = DispatchGroup()
 
                       for result in results {
@@ -367,9 +376,7 @@ jobs:
                               group.enter()
                               result.itemProvider.loadObject(ofClass: UIImage.self) { image, _ in
                                   if let img = image as? UIImage {
-                                      lock.lock()
-                                      loadedImages.append(img)
-                                      lock.unlock()
+                                      collector.append(img)
                                   }
                                   group.leave()
                               }
@@ -377,7 +384,7 @@ jobs:
                       }
 
                       group.notify(queue: .main) {
-                          self.onPick(loadedImages)
+                          self.onPick(collector.images)
                       }
                   }
               }
@@ -620,7 +627,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
-            clean build | tee build.log
+            -quiet clean build
 
       - name: Package & Verify IPA
         run: |
