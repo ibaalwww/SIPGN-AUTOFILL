@@ -49,7 +49,7 @@ jobs:
                   CODE_SIGNING_ALLOWED: "NO"
                   GENERATE_INFOPLIST_FILE: "YES"
                   CURRENT_PROJECT_VERSION: "1"
-                  MARKETING_VERSION: "3.3"
+                  MARKETING_VERSION: "4.0"
                   INFOPLIST_KEY_CFBundleDisplayName: "POP SIPGN"
                   INFOPLIST_KEY_NSCameraUsageDescription: "Digunakan untuk mengambil foto dokumentasi ompreng."
                   INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Digunakan untuk memilih foto ompreng dari galeri."
@@ -93,6 +93,9 @@ jobs:
               @State private var triggerAutoLogin = false
               @State private var reloadTrigger = false
 
+              @State private var isBatchRunning = false
+              @State private var batchProcessedCount = 0
+
               @State private var showCredentialAlert = false
               @State private var showQuickBar = true
               @State private var statusBanner: String = ""
@@ -118,9 +121,13 @@ jobs:
                               triggerAutoLogin: $triggerAutoLogin,
                               triggerSmartFill: $triggerSmartFill,
                               triggerClickSelesai: $triggerClickSelesai,
+                              isBatchRunning: $isBatchRunning,
+                              batchProcessedCount: $batchProcessedCount,
+                              photoRotationIndex: $photoRotationIndex,
                               activePhase: activePhase,
                               username: savedUser,
                               password: savedPass,
+                              photoPool: currentPhotoPool,
                               photoBase64: selectedPhotoBase64,
                               onStatus: { msg in
                                   showBanner(msg)
@@ -136,6 +143,7 @@ jobs:
                                           }
                                       }
                                       .pickerStyle(.segmented)
+                                      .disabled(isBatchRunning)
 
                                       Button {
                                           pickerTargetPhase = activePhase
@@ -151,85 +159,132 @@ jobs:
                                           .background(Color(.systemGray5))
                                           .cornerRadius(8)
                                       }
+                                      .disabled(isBatchRunning)
                                   }
 
-                                  HStack(spacing: 8) {
-                                      Button {
-                                          if currentPhotoPool.isEmpty {
-                                              showBanner("Pilih dulu 4 foto '\(activePhase.rawValue)'!")
-                                              pickerTargetPhase = activePhase
-                                          } else {
-                                              triggerSmartFill = true
-                                              photoRotationIndex += 1
+                                  if isBatchRunning {
+                                      HStack(spacing: 10) {
+                                          ProgressView()
+                                              .tint(.white)
+                                          Text("Auto-Batch Berjalan (\(batchProcessedCount) selesai)...")
+                                              .font(.system(size: 13, weight: .bold))
+                                              .foregroundColor(.white)
+                                          Spacer()
+                                          Button {
+                                              isBatchRunning = false
+                                              showBanner("Auto-Batch dihentikan (\(batchProcessedCount) selesai)")
+                                          } label: {
+                                              Text("STOP")
+                                                  .font(.system(size: 12, weight: .black))
+                                                  .foregroundColor(.red)
+                                                  .padding(.horizontal, 12)
+                                                  .padding(.vertical, 6)
+                                                  .background(Color.white)
+                                                  .cornerRadius(8)
                                           }
-                                      } label: {
-                                          HStack(spacing: 6) {
-                                              Image(systemName: "bolt.fill")
-                                              Text("Auto Isi + Kirim #\(currentPhotoPool.isEmpty ? 0 : ((photoRotationIndex % currentPhotoPool.count) + 1))")
-                                          }
-                                          .font(.system(size: 13.5, weight: .bold))
-                                          .foregroundColor(.white)
-                                          .frame(maxWidth: .infinity)
-                                          .padding(.vertical, 11)
-                                          .background(activePhase == .sebelumCuci ? Color.orange : Color.blue)
-                                          .cornerRadius(10)
                                       }
+                                      .padding(.horizontal, 14)
+                                      .padding(.vertical, 10)
+                                      .background(Color.purple)
+                                      .cornerRadius(10)
+                                  } else {
+                                      HStack(spacing: 6) {
+                                          Button {
+                                              if currentPhotoPool.isEmpty {
+                                                  showBanner("Pilih dulu 4 foto '\(activePhase.rawValue)'!")
+                                                  pickerTargetPhase = activePhase
+                                              } else {
+                                                  triggerSmartFill = true
+                                                  photoRotationIndex += 1
+                                              }
+                                          } label: {
+                                              HStack(spacing: 4) {
+                                                  Image(systemName: "bolt.fill")
+                                                  Text("1x Isi+Kirim #\(currentPhotoPool.isEmpty ? 0 : ((photoRotationIndex % currentPhotoPool.count) + 1))")
+                                              }
+                                              .font(.system(size: 12.5, weight: .bold))
+                                              .foregroundColor(.white)
+                                              .frame(maxWidth: .infinity)
+                                              .padding(.vertical, 11)
+                                              .background(activePhase == .sebelumCuci ? Color.orange : Color.blue)
+                                              .cornerRadius(10)
+                                          }
 
-                                      Button {
-                                          triggerClickSelesai = true
-                                      } label: {
-                                          HStack(spacing: 5) {
+                                          Button {
+                                              if currentPhotoPool.isEmpty {
+                                                  showBanner("Isi dulu 4 foto '\(activePhase.rawValue)'!")
+                                                  pickerTargetPhase = activePhase
+                                              } else {
+                                                  batchProcessedCount = 0
+                                                  isBatchRunning = true
+                                                  showBanner("Memulai Auto Semua antrean...")
+                                              }
+                                          } label: {
+                                              HStack(spacing: 4) {
+                                                  Image(systemName: "play.fill")
+                                                  Text("Auto Semua")
+                                              }
+                                              .font(.system(size: 12.5, weight: .bold))
+                                              .foregroundColor(.white)
+                                              .padding(.horizontal, 12)
+                                              .padding(.vertical, 11)
+                                              .background(Color.purple)
+                                              .cornerRadius(10)
+                                          }
+
+                                          Button {
+                                              triggerClickSelesai = true
+                                          } label: {
                                               Image(systemName: "checkmark.circle.fill")
-                                              Text("Kirim")
+                                                  .font(.system(size: 16, weight: .bold))
+                                                  .foregroundColor(.white)
+                                                  .padding(.horizontal, 11)
+                                                  .padding(.vertical, 11)
+                                                  .background(Color.green)
+                                                  .cornerRadius(10)
                                           }
-                                          .font(.system(size: 13.5, weight: .bold))
-                                          .foregroundColor(.white)
-                                          .padding(.horizontal, 16)
-                                          .padding(.vertical, 11)
-                                          .background(Color.green)
-                                          .cornerRadius(10)
-                                      }
 
-                                      Menu {
-                                          Button {
-                                              pickerTargetPhase = .sebelumCuci
+                                          Menu {
+                                              Button {
+                                                  pickerTargetPhase = .sebelumCuci
+                                              } label: {
+                                                  Label("Set 4 Foto: Mau Cuci (\(fotoMauCuci.count)/4)", systemImage: "tray.and.arrow.down")
+                                              }
+                                              Button {
+                                                  pickerTargetPhase = .setelahCuci
+                                              } label: {
+                                                  Label("Set 4 Foto: Setelah Cuci (\(fotoSetelahCuci.count)/4)", systemImage: "sparkles")
+                                              }
+                                              Divider()
+                                              Button {
+                                                  triggerAutoLogin = true
+                                              } label: {
+                                                  Label("Auto-Isi Login", systemImage: "person.fill.checkmark")
+                                              }
+                                              Button {
+                                                  showCredentialAlert = true
+                                              } label: {
+                                                  Label("Atur Akun Login", systemImage: "key.fill")
+                                              }
+                                              Button {
+                                                  reloadTrigger = true
+                                              } label: {
+                                                  Label("Hard Refresh Halaman", systemImage: "arrow.clockwise")
+                                              }
+                                              Button {
+                                                  showQuickBar = false
+                                              } label: {
+                                                  Label("Sembunyikan Bar", systemImage: "eye.slash")
+                                              }
                                           } label: {
-                                              Label("Set 4 Foto: Mau Cuci (\(fotoMauCuci.count)/4)", systemImage: "tray.and.arrow.down")
+                                              Image(systemName: "ellipsis.circle.fill")
+                                                  .font(.system(size: 26))
+                                                  .foregroundColor(.gray)
                                           }
-                                          Button {
-                                              pickerTargetPhase = .setelahCuci
-                                          } label: {
-                                              Label("Set 4 Foto: Setelah Cuci (\(fotoSetelahCuci.count)/4)", systemImage: "sparkles")
-                                          }
-                                          Divider()
-                                          Button {
-                                              triggerAutoLogin = true
-                                          } label: {
-                                              Label("Auto-Isi Login", systemImage: "person.fill.checkmark")
-                                          }
-                                          Button {
-                                              showCredentialAlert = true
-                                          } label: {
-                                              Label("Atur Akun Login", systemImage: "key.fill")
-                                          }
-                                          Button {
-                                              reloadTrigger = true
-                                          } label: {
-                                              Label("Hard Refresh Halaman", systemImage: "arrow.clockwise")
-                                          }
-                                          Button {
-                                              showQuickBar = false
-                                          } label: {
-                                              Label("Sembunyikan Bar", systemImage: "eye.slash")
-                                          }
-                                      } label: {
-                                          Image(systemName: "ellipsis.circle.fill")
-                                              .font(.system(size: 28))
-                                              .foregroundColor(.gray)
                                       }
                                   }
                               }
-                              .padding(.horizontal, 12)
+                              .padding(.horizontal, 10)
                               .padding(.top, 8)
                               .padding(.bottom, 22)
                               .background(Color(.systemBackground))
@@ -399,10 +454,14 @@ jobs:
               @Binding var triggerAutoLogin: Bool
               @Binding var triggerSmartFill: Bool
               @Binding var triggerClickSelesai: Bool
+              @Binding var isBatchRunning: Bool
+              @Binding var batchProcessedCount: Int
+              @Binding var photoRotationIndex: Int
 
               let activePhase: WorkPhase
               let username: String
               let password: String
+              let photoPool: [String]
               let photoBase64: String
               let onStatus: (String) -> Void
 
@@ -427,6 +486,20 @@ jobs:
                       uiViewController.clickSelesaiButton(onStatus: onStatus)
                       DispatchQueue.main.async { triggerClickSelesai = false }
                   }
+
+                  uiViewController.syncBatchState(
+                      isRunning: isBatchRunning,
+                      isAfterWash: activePhase == .setelahCuci,
+                      photoPool: photoPool,
+                      getRotationIndex: { photoRotationIndex },
+                      onAdvanceRotation: { photoRotationIndex += 1 },
+                      onItemCompleted: { batchProcessedCount += 1 },
+                      onBatchFinished: { reason in
+                          isBatchRunning = false
+                          onStatus(reason)
+                      },
+                      onStatus: onStatus
+                  )
               }
           }
 
@@ -434,6 +507,18 @@ jobs:
               private var webView: WKWebView!
               private let targetURL: URL
               private let locationManager = CLLocationManager()
+
+              private var batchTimer: Timer?
+              private var batchActive = false
+              private var batchIsAfterWash = false
+              private var batchPhotoPool: [String] = []
+              private var getRotationIdx: (() -> Int)?
+              private var advanceRotation: (() -> Void)?
+              private var itemCompleted: (() -> Void)?
+              private var batchFinished: ((String) -> Void)?
+              private var statusCallback: ((String) -> Void)?
+              private var batchBusyStep = false
+              private var idleChecks = 0
 
               init(url: URL) {
                   self.targetURL = url
@@ -552,6 +637,122 @@ jobs:
                   webView.reloadFromOrigin()
               }
 
+              func syncBatchState(
+                  isRunning: Bool,
+                  isAfterWash: Bool,
+                  photoPool: [String],
+                  getRotationIndex: @escaping () -> Int,
+                  onAdvanceRotation: @escaping () -> Void,
+                  onItemCompleted: @escaping () -> Void,
+                  onBatchFinished: @escaping (String) -> Void,
+                  onStatus: @escaping (String) -> Void
+              ) {
+                  self.batchIsAfterWash = isAfterWash
+                  self.batchPhotoPool = photoPool
+                  self.getRotationIdx = getRotationIndex
+                  self.advanceRotation = onAdvanceRotation
+                  self.itemCompleted = onItemCompleted
+                  self.batchFinished = onBatchFinished
+                  self.statusCallback = onStatus
+
+                  if isRunning && !batchActive {
+                      batchActive = true
+                      batchBusyStep = false
+                      idleChecks = 0
+                      startBatchLoop()
+                  } else if !isRunning && batchActive {
+                      batchActive = false
+                      batchTimer?.invalidate()
+                      batchTimer = nil
+                  }
+              }
+
+              private func startBatchLoop() {
+                  batchTimer?.invalidate()
+                  batchTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: true) { [weak self] _ in
+                      self?.stepBatch()
+                  }
+              }
+
+              private func stepBatch() {
+                  guard batchActive, !batchBusyStep else { return }
+
+                  let inspectJS = """
+                  (function() {
+                      const bodyText = document.body.innerText || '';
+                      const buttons = Array.from(document.querySelectorAll('button, a, div[role="button"]'))
+                          .filter(el => el.offsetParent !== null && !el.disabled);
+
+                      const camBtn = buttons.find(b => (b.innerText || '').trim().toLowerCase().includes('kamera'));
+                      if (camBtn) {
+                          return 'IN_FORM';
+                      }
+
+                      const cardActionBtn = buttons.find(b => {
+                          const txt = (b.innerText || '').trim().toLowerCase();
+                          return txt.includes('catat selesai pencucian')
+                              || txt.includes('catat mulai pencucian')
+                              || txt.includes('mulai pencucian ->')
+                              || txt.includes('selesai pencucian ->')
+                              || txt.includes('catat pencucian');
+                      });
+                      if (cardActionBtn) {
+                          cardActionBtn.click();
+                          return 'CLICKED_CARD';
+                      }
+
+                      if (bodyText.includes('Tidak ada yang menunggu dicuci') || bodyText.includes('Tidak ada data')) {
+                          return 'EMPTY_QUEUE';
+                      }
+
+                      return 'WAITING';
+                  })();
+                  """
+
+                  webView.evaluateJavaScript(inspectJS) { [weak self] res, _ in
+                      guard let self = self, self.batchActive, let state = res as? String else { return }
+
+                      if state == "IN_FORM" {
+                          self.idleChecks = 0
+                          self.batchBusyStep = true
+
+                          let pool = self.batchPhotoPool
+                          let idx = self.getRotationIdx?() ?? 0
+                          let photo = pool.isEmpty ? "" : pool[idx % pool.count]
+                          self.advanceRotation?()
+
+                          self.smartFillAndAutoSubmit(isAfterWash: self.batchIsAfterWash, photoBase64: photo) { msg in
+                              self.statusCallback?(msg)
+                          }
+
+                          DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+                              self.itemCompleted?()
+                              self.batchBusyStep = false
+                          }
+                      } else if state == "CLICKED_CARD" {
+                          self.idleChecks = 0
+                          self.statusCallback?("Membuka sekolah berikutnya...")
+                      } else if state == "EMPTY_QUEUE" {
+                          self.batchActive = false
+                          self.batchTimer?.invalidate()
+                          self.batchTimer = nil
+                          DispatchQueue.main.async {
+                              self.batchFinished?("Semua antrean selesai dikerjakan!")
+                          }
+                      } else {
+                          self.idleChecks += 1
+                          if self.idleChecks >= 8 {
+                              self.batchActive = false
+                              self.batchTimer?.invalidate()
+                              self.batchTimer = nil
+                              DispatchQueue.main.async {
+                                  self.batchFinished?("Selesai / Tidak ada kartu tersisa.")
+                              }
+                          }
+                      }
+                  }
+              }
+
               func runAutoLogin(username: String, password: String, onStatus: @escaping (String) -> Void) {
                   let safeUser = username.replacingOccurrences(of: "'", with: "\\'")
                   let safePass = password.replacingOccurrences(of: "'", with: "\\'")
@@ -601,25 +802,32 @@ jobs:
                               if (b.offsetParent === null || b.disabled) return false;
                               const txt = (b.innerText || b.value || '').trim().toLowerCase();
                               if (\(isAfterWash ? "true" : "false")) {
-                                  return txt.includes('selesai pencucian') || txt.includes('selesaikan pencucian') || txt === 'selesai' || txt.includes('simpan');
+                                  return txt.includes('pencucian selesai')
+                                      || txt.includes('selesai pencucian')
+                                      || txt.includes('selesaikan pencucian')
+                                      || txt === 'selesai'
+                                      || txt.includes('simpan');
                               } else {
-                                  return txt.includes('mulai pencucian') || txt.includes('selesai pencucian') || txt === 'selesai' || txt.includes('simpan');
+                                  return txt.includes('mulai pencucian')
+                                      || txt.includes('pencucian selesai')
+                                      || txt.includes('selesai pencucian')
+                                      || txt === 'selesai'
+                                      || txt.includes('simpan');
                               }
                           });
                       }
 
-                      // 1. Pasang foto ke Virtual Camera
                       const b64 = '\(photoBase64)';
                       if (b64 !== '' && window.__setSipgnVirtualPhoto) {
                           window.__setSipgnVirtualPhoto(b64);
                       }
 
-                      // 2. Isi Jumlah Ompreng Dicuci (hanya ada di tahap Mau Cuci)
                       const bodyText = document.body.innerText || '';
                       const totalMatch = bodyText.match(/(\\d+)\\s*porsi\\s*total/i)
                           || bodyText.match(/Total\\s*Porsi\\s*Aktual\\s*Diterima\\s*[:\\n\\r\\t]*\\s*(\\d+)/i)
                           || bodyText.match(/Total\\s*Porsi\\s*Dikirim\\s*[:\\n\\r\\t]*\\s*(\\d+)/i)
-                          || bodyText.match(/Total\\s*Porsi\\s*[:\\n\\r\\t]*\\s*(\\d+)/i);
+                          || bodyText.match(/Total\\s*Porsi\\s*[:\\n\\r\\t]*\\s*(\\d+)/i)
+                          || bodyText.match(/(\\d+)\\s*ompreng/i);
 
                       const valTotal = totalMatch ? totalMatch[1] : null;
 
@@ -629,7 +837,7 @@ jobs:
                       const targetJumlahInput = allInputs.find(i => {
                           const meta = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.placeholder || '')).toLowerCase();
                           const isCatatan = meta.includes('catatan') || meta.includes('note') || meta.includes('keterangan');
-                          return !isCatatan && (i.type === 'number' || i.inputMode === 'numeric' || meta.includes('jumlah') || meta.includes('ompreng') || meta.includes('porsi'));
+                          return !isCatatan && (i.type === 'number' || i.inputMode === 'numeric' || meta.includes('jumlah') || meta.includes('ompreng') || meta.includes('porsi') || meta.includes('contoh'));
                       }) || allInputs.find(i => {
                           const meta = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.placeholder || '')).toLowerCase();
                           return !meta.includes('catatan') && !meta.includes('note');
@@ -640,7 +848,6 @@ jobs:
                           logs.push('Total: ' + valTotal);
                       }
 
-                      // 3. Klik Kamera -> Ambil -> Auto Klik Mulai / Selesai Pencucian
                       const buttons = Array.from(document.querySelectorAll('button, div[role="button"], label'));
                       const camBtn = buttons.find(b => {
                           if (b.offsetParent === null) return false;
@@ -650,7 +857,7 @@ jobs:
 
                       if (b64 !== '' && camBtn) {
                           camBtn.click();
-                          logs.push('Foto + Auto Kirim...');
+                          logs.push('Foto + Kirim...');
 
                           setTimeout(() => {
                               const ambilBtn = Array.from(document.querySelectorAll('button')).find(b => {
@@ -662,7 +869,6 @@ jobs:
                                   ambilBtn.click();
                               }
 
-                              // Tunggu foto selesai menempel lalu otomatis klik Mulai/Selesai Pencucian
                               let attempts = 0;
                               const submitInterval = setInterval(() => {
                                   attempts++;
@@ -692,7 +898,13 @@ jobs:
                       const target = buttons.find(b => {
                           if (b.offsetParent === null || b.disabled) return false;
                           const txt = (b.innerText || b.value || '').trim().toLowerCase();
-                          return txt.includes('mulai pencucian') || txt.includes('selesai pencucian') || txt.includes('selesaikan pencucian') || txt.includes('selesai') || txt.includes('simpan') || txt.includes('kirim');
+                          return txt.includes('mulai pencucian')
+                              || txt.includes('pencucian selesai')
+                              || txt.includes('selesai pencucian')
+                              || txt.includes('selesaikan pencucian')
+                              || txt === 'selesai'
+                              || txt.includes('simpan')
+                              || txt.includes('kirim');
                       });
                       if (target) {
                           target.click();
