@@ -49,7 +49,7 @@ jobs:
                   CODE_SIGNING_ALLOWED: "NO"
                   GENERATE_INFOPLIST_FILE: "YES"
                   CURRENT_PROJECT_VERSION: "1"
-                  MARKETING_VERSION: "3.1"
+                  MARKETING_VERSION: "3.2"
                   INFOPLIST_KEY_CFBundleDisplayName: "POP SIPGN"
                   INFOPLIST_KEY_NSCameraUsageDescription: "Digunakan untuk mengambil foto dokumentasi ompreng."
                   INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Digunakan untuk memilih foto ompreng dari galeri."
@@ -164,7 +164,7 @@ jobs:
                                       } label: {
                                           HStack(spacing: 6) {
                                               Image(systemName: "bolt.fill")
-                                              Text("Isi Porsi + Foto #\(currentPhotoPool.isEmpty ? 0 : ((photoRotationIndex % currentPhotoPool.count) + 1))")
+                                              Text("Isi Total + Foto #\(currentPhotoPool.isEmpty ? 0 : ((photoRotationIndex % currentPhotoPool.count) + 1))")
                                           }
                                           .font(.system(size: 13.5, weight: .bold))
                                           .foregroundColor(.white)
@@ -179,7 +179,7 @@ jobs:
                                       } label: {
                                           HStack(spacing: 5) {
                                               Image(systemName: "checkmark.circle.fill")
-                                              Text("Selesai")
+                                              Text("Kirim")
                                           }
                                           .font(.system(size: 13.5, weight: .bold))
                                           .foregroundColor(.white)
@@ -455,6 +455,64 @@ jobs:
                   config.preferences.javaScriptCanOpenWindowsAutomatically = true
                   config.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
 
+                  // Virtual Camera Hook: Menggantikan stream kamera WebRTC dengan foto galeri yang dipilih
+                  let virtualCamScript = """
+                  (function() {
+                      window.__sipgnVirtualPhotoBase64 = "";
+                      window.__sipgnVirtualImage = null;
+
+                      window.__setSipgnVirtualPhoto = function(b64) {
+                          window.__sipgnVirtualPhotoBase64 = b64;
+                          if (!b64) return;
+                          const img = new Image();
+                          img.onload = function() {
+                              window.__sipgnVirtualImage = img;
+                          };
+                          img.src = 'data:image/jpeg;base64,' + b64;
+                      };
+
+                      const origGetUserMedia = navigator.mediaDevices && navigator.mediaDevices.getUserMedia
+                          ? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+                          : null;
+
+                      if (navigator.mediaDevices) {
+                          navigator.mediaDevices.getUserMedia = async function(constraints) {
+                              if (constraints && constraints.video && window.__sipgnVirtualImage) {
+                                  const img = window.__sipgnVirtualImage;
+                                  const canvas = document.createElement('canvas');
+                                  canvas.width = img.naturalWidth || 1280;
+                                  canvas.height = img.naturalHeight || 960;
+                                  const ctx = canvas.getContext('2d');
+                                  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+                                  // Pertahankan frame aktif untuk video stream WebRTC
+                                  const intervalId = setInterval(() => {
+                                      if (window.__sipgnVirtualImage) {
+                                          ctx.drawImage(window.__sipgnVirtualImage, 0, 0, canvas.width, canvas.height);
+                                      }
+                                  }, 250);
+
+                                  const stream = canvas.captureStream(10);
+                                  stream.getTracks().forEach(t => {
+                                      const origStop = t.stop.bind(t);
+                                      t.stop = function() {
+                                          clearInterval(intervalId);
+                                          origStop();
+                                      };
+                                  });
+                                  return stream;
+                              }
+                              if (origGetUserMedia) {
+                                  return origGetUserMedia(constraints);
+                              }
+                              throw new Error('Camera unavailable');
+                          };
+                      }
+                  })();
+                  """
+                  let userScript = WKUserScript(source: virtualCamScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+                  config.userContentController.addUserScript(userScript)
+
                   let prefs = WKWebpagePreferences()
                   prefs.allowsContentJavaScript = true
                   config.defaultWebpagePreferences = prefs
@@ -537,54 +595,61 @@ jobs:
                           el.dispatchEvent(new Event('change', { bubbles: true }));
                       }
 
-                      const bodyText = document.body.innerText || '';
-                      const besarMatch = bodyText.match(/Porsi\\s*Besar\\s*[:\\n\\r\\t]*\\s*(\\d+)/i);
-                      const kecilMatch = bodyText.match(/Porsi\\s*Kecil\\s*[:\\n\\r\\t]*\\s*(\\d+)/i);
-                      const totalMatch = bodyText.match(/(\\d+)\\s*porsi\\s*total/i) || bodyText.match(/Total\\s*Porsi\\s*[:\\n\\r\\t]*\\s*(\\d+)/i);
+                      // 1. Pasang foto ke Virtual Camera
+                      const b64 = '\(photoBase64)';
+                      if (b64 !== '' && window.__setSipgnVirtualPhoto) {
+                          window.__setSipgnVirtualPhoto(b64);
+                      }
 
-                      const valBesar = besarMatch ? besarMatch[1] : null;
-                      const valKecil = kecilMatch ? kecilMatch[1] : null;
+                      // 2. Ambil angka TOTAL PORSI (bukan memecah Porsi Besar/Kecil ke kolom Catatan)
+                      const bodyText = document.body.innerText || '';
+                      const totalMatch = bodyText.match(/(\\d+)\\s*porsi\\s*total/i)
+                          || bodyText.match(/Total\\s*Porsi\\s*Aktual\\s*Diterima\\s*[:\\n\\r\\t]*\\s*(\\d+)/i)
+                          || bodyText.match(/Total\\s*Porsi\\s*Dikirim\\s*[:\\n\\r\\t]*\\s*(\\d+)/i)
+                          || bodyText.match(/Total\\s*Porsi\\s*[:\\n\\r\\t]*\\s*(\\d+)/i);
+
                       const valTotal = totalMatch ? totalMatch[1] : null;
 
-                      const visibleInputs = Array.from(document.querySelectorAll('input[type="number"], input[type="text"], input[type="tel"]'))
-                          .filter(i => i.offsetParent !== null && !i.readOnly && !i.disabled && i.type !== 'password');
+                      // Cari khusus input angka / Jumlah Ompreng, dan HINDARI input Catatan
+                      const allInputs = Array.from(document.querySelectorAll('input'))
+                          .filter(i => i.offsetParent !== null && !i.readOnly && !i.disabled && i.type !== 'password' && i.type !== 'file' && i.type !== 'hidden');
 
-                      if (valBesar !== null && valKecil !== null && visibleInputs.length >= 2) {
-                          let inputBesar = visibleInputs.find(i => ((i.name || '') + (i.id || '') + (i.placeholder || '')).toLowerCase().includes('besar')) || visibleInputs[0];
-                          let inputKecil = visibleInputs.find(i => ((i.name || '') + (i.id || '') + (i.placeholder || '')).toLowerCase().includes('kecil')) || visibleInputs[1];
+                      const targetJumlahInput = allInputs.find(i => {
+                          const meta = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.placeholder || '')).toLowerCase();
+                          const isCatatan = meta.includes('catatan') || meta.includes('note') || meta.includes('keterangan');
+                          return !isCatatan && (i.type === 'number' || i.inputMode === 'numeric' || meta.includes('jumlah') || meta.includes('ompreng') || meta.includes('porsi'));
+                      }) || allInputs.find(i => {
+                          const meta = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.placeholder || '')).toLowerCase();
+                          return !meta.includes('catatan') && !meta.includes('note');
+                      });
 
-                          setVal(inputBesar, valBesar);
-                          setVal(inputKecil, valKecil);
-                          logs.push('Besar: ' + valBesar + ' • Kecil: ' + valKecil);
-                      } else if (visibleInputs.length >= 1) {
-                          const fallbackVal = valTotal || valBesar || valKecil;
-                          if (fallbackVal) {
-                              setVal(visibleInputs[0], fallbackVal);
-                              logs.push('Jumlah: ' + fallbackVal);
-                          }
+                      if (valTotal && targetJumlahInput) {
+                          setVal(targetJumlahInput, valTotal);
+                          logs.push('Total Ompreng: ' + valTotal);
                       }
 
-                      const b64 = '\(photoBase64)';
-                      const fileInputs = document.querySelectorAll('input[type="file"]');
-                      if (b64 !== '' && fileInputs.length > 0) {
-                          const byteChars = atob(b64);
-                          const byteNumbers = new Array(byteChars.length);
-                          for (let i = 0; i < byteChars.length; i++) {
-                              byteNumbers[i] = byteChars.charCodeAt(i);
-                          }
-                          const file = new File([new Uint8Array(byteNumbers)], 'ompreng_' + Date.now() + '.jpg', { type: 'image/jpeg' });
+                      // 3. Otomatis klik tombol "Kamera" lalu setelah stream siap klik tombol "Ambil"
+                      const buttons = Array.from(document.querySelectorAll('button, div[role="button"], label'));
+                      const camBtn = buttons.find(b => {
+                          const txt = (b.innerText || '').trim().toLowerCase();
+                          return txt === 'kamera' || txt.includes('kamera');
+                      });
 
-                          fileInputs.forEach(input => {
-                              const dt = new DataTransfer();
-                              dt.items.add(file);
-                              input.files = dt.files;
-                              input.dispatchEvent(new Event('change', { bubbles: true }));
-                              input.dispatchEvent(new Event('input', { bubbles: true }));
-                          });
-                          logs.push('Foto OK');
+                      if (b64 !== '' && camBtn) {
+                          camBtn.click();
+                          logs.push('Membuka Kamera Virtual...');
+                          setTimeout(() => {
+                              const ambilBtn = Array.from(document.querySelectorAll('button')).find(b => {
+                                  const txt = (b.innerText || '').trim().toLowerCase();
+                                  return txt === 'ambil' || txt.includes('ambil');
+                              });
+                              if (ambilBtn) {
+                                  ambilBtn.click();
+                              }
+                          }, 850);
                       }
 
-                      return logs.length > 0 ? logs.join(' | ') : 'Form belum terlihat, scroll ke bawah lalu coba lagi';
+                      return logs.length > 0 ? logs.join(' | ') : 'Scroll ke form pencucian lalu coba lagi';
                   })();
                   """
                   webView.evaluateJavaScript(js) { res, _ in
@@ -597,14 +662,14 @@ jobs:
                   (function() {
                       const buttons = Array.from(document.querySelectorAll('button, input[type="submit"], a.btn'));
                       const target = buttons.find(b => {
-                          const txt = (b.innerText || b.value || '').toLowerCase();
-                          return txt.includes('selesai') || txt.includes('simpan') || txt.includes('kirim') || txt.includes('submit');
+                          const txt = (b.innerText || b.value || '').trim().toLowerCase();
+                          return txt.includes('mulai pencucian') || txt.includes('selesai pencucian') || txt.includes('selesai') || txt.includes('simpan') || txt.includes('kirim');
                       });
                       if (target) {
                           target.click();
-                          return 'Selesai diklik!';
+                          return 'Tombol "' + (target.innerText || '').trim() + '" diklik!';
                       }
-                      return 'Tombol Selesai tidak ditemukan';
+                      return 'Tombol kirim tidak ditemukan';
                   })();
                   """
                   webView.evaluateJavaScript(js) { res, _ in
