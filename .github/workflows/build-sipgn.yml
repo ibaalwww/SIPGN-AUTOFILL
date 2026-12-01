@@ -49,7 +49,7 @@ jobs:
                   CODE_SIGNING_ALLOWED: "NO"
                   GENERATE_INFOPLIST_FILE: "YES"
                   CURRENT_PROJECT_VERSION: "1"
-                  MARKETING_VERSION: "3.2"
+                  MARKETING_VERSION: "3.3"
                   INFOPLIST_KEY_CFBundleDisplayName: "POP SIPGN"
                   INFOPLIST_KEY_NSCameraUsageDescription: "Digunakan untuk mengambil foto dokumentasi ompreng."
                   INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Digunakan untuk memilih foto ompreng dari galeri."
@@ -118,6 +118,7 @@ jobs:
                               triggerAutoLogin: $triggerAutoLogin,
                               triggerSmartFill: $triggerSmartFill,
                               triggerClickSelesai: $triggerClickSelesai,
+                              activePhase: activePhase,
                               username: savedUser,
                               password: savedPass,
                               photoBase64: selectedPhotoBase64,
@@ -164,7 +165,7 @@ jobs:
                                       } label: {
                                           HStack(spacing: 6) {
                                               Image(systemName: "bolt.fill")
-                                              Text("Isi Total + Foto #\(currentPhotoPool.isEmpty ? 0 : ((photoRotationIndex % currentPhotoPool.count) + 1))")
+                                              Text("Auto Isi + Kirim #\(currentPhotoPool.isEmpty ? 0 : ((photoRotationIndex % currentPhotoPool.count) + 1))")
                                           }
                                           .font(.system(size: 13.5, weight: .bold))
                                           .foregroundColor(.white)
@@ -399,6 +400,7 @@ jobs:
               @Binding var triggerSmartFill: Bool
               @Binding var triggerClickSelesai: Bool
 
+              let activePhase: WorkPhase
               let username: String
               let password: String
               let photoBase64: String
@@ -418,7 +420,7 @@ jobs:
                       DispatchQueue.main.async { triggerAutoLogin = false }
                   }
                   if triggerSmartFill {
-                      uiViewController.smartFillPortionsAndPhoto(photoBase64: photoBase64, onStatus: onStatus)
+                      uiViewController.smartFillAndAutoSubmit(isAfterWash: activePhase == .setelahCuci, photoBase64: photoBase64, onStatus: onStatus)
                       DispatchQueue.main.async { triggerSmartFill = false }
                   }
                   if triggerClickSelesai {
@@ -455,7 +457,6 @@ jobs:
                   config.preferences.javaScriptCanOpenWindowsAutomatically = true
                   config.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
 
-                  // Virtual Camera Hook: Menggantikan stream kamera WebRTC dengan foto galeri yang dipilih
                   let virtualCamScript = """
                   (function() {
                       window.__sipgnVirtualPhotoBase64 = "";
@@ -485,7 +486,6 @@ jobs:
                                   const ctx = canvas.getContext('2d');
                                   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-                                  // Pertahankan frame aktif untuk video stream WebRTC
                                   const intervalId = setInterval(() => {
                                       if (window.__sipgnVirtualImage) {
                                           ctx.drawImage(window.__sipgnVirtualImage, 0, 0, canvas.width, canvas.height);
@@ -581,7 +581,7 @@ jobs:
                   }
               }
 
-              func smartFillPortionsAndPhoto(photoBase64: String, onStatus: @escaping (String) -> Void) {
+              func smartFillAndAutoSubmit(isAfterWash: Bool, photoBase64: String, onStatus: @escaping (String) -> Void) {
                   let js = """
                   (function() {
                       let logs = [];
@@ -595,13 +595,26 @@ jobs:
                           el.dispatchEvent(new Event('change', { bubbles: true }));
                       }
 
+                      function findSubmitButton() {
+                          const buttons = Array.from(document.querySelectorAll('button, input[type="submit"], a.btn'));
+                          return buttons.find(b => {
+                              if (b.offsetParent === null || b.disabled) return false;
+                              const txt = (b.innerText || b.value || '').trim().toLowerCase();
+                              if (\(isAfterWash ? "true" : "false")) {
+                                  return txt.includes('selesai pencucian') || txt.includes('selesaikan pencucian') || txt === 'selesai' || txt.includes('simpan');
+                              } else {
+                                  return txt.includes('mulai pencucian') || txt.includes('selesai pencucian') || txt === 'selesai' || txt.includes('simpan');
+                              }
+                          });
+                      }
+
                       // 1. Pasang foto ke Virtual Camera
                       const b64 = '\(photoBase64)';
                       if (b64 !== '' && window.__setSipgnVirtualPhoto) {
                           window.__setSipgnVirtualPhoto(b64);
                       }
 
-                      // 2. Ambil angka TOTAL PORSI (bukan memecah Porsi Besar/Kecil ke kolom Catatan)
+                      // 2. Isi Jumlah Ompreng Dicuci (hanya ada di tahap Mau Cuci)
                       const bodyText = document.body.innerText || '';
                       const totalMatch = bodyText.match(/(\\d+)\\s*porsi\\s*total/i)
                           || bodyText.match(/Total\\s*Porsi\\s*Aktual\\s*Diterima\\s*[:\\n\\r\\t]*\\s*(\\d+)/i)
@@ -610,7 +623,6 @@ jobs:
 
                       const valTotal = totalMatch ? totalMatch[1] : null;
 
-                      // Cari khusus input angka / Jumlah Ompreng, dan HINDARI input Catatan
                       const allInputs = Array.from(document.querySelectorAll('input'))
                           .filter(i => i.offsetParent !== null && !i.readOnly && !i.disabled && i.type !== 'password' && i.type !== 'file' && i.type !== 'hidden');
 
@@ -625,27 +637,43 @@ jobs:
 
                       if (valTotal && targetJumlahInput) {
                           setVal(targetJumlahInput, valTotal);
-                          logs.push('Total Ompreng: ' + valTotal);
+                          logs.push('Total: ' + valTotal);
                       }
 
-                      // 3. Otomatis klik tombol "Kamera" lalu setelah stream siap klik tombol "Ambil"
+                      // 3. Klik Kamera -> Ambil -> Auto Klik Mulai / Selesai Pencucian
                       const buttons = Array.from(document.querySelectorAll('button, div[role="button"], label'));
                       const camBtn = buttons.find(b => {
+                          if (b.offsetParent === null) return false;
                           const txt = (b.innerText || '').trim().toLowerCase();
                           return txt === 'kamera' || txt.includes('kamera');
                       });
 
                       if (b64 !== '' && camBtn) {
                           camBtn.click();
-                          logs.push('Membuka Kamera Virtual...');
+                          logs.push('Foto + Auto Kirim...');
+
                           setTimeout(() => {
                               const ambilBtn = Array.from(document.querySelectorAll('button')).find(b => {
+                                  if (b.offsetParent === null) return false;
                                   const txt = (b.innerText || '').trim().toLowerCase();
                                   return txt === 'ambil' || txt.includes('ambil');
                               });
                               if (ambilBtn) {
                                   ambilBtn.click();
                               }
+
+                              // Tunggu foto selesai menempel lalu otomatis klik Mulai/Selesai Pencucian
+                              let attempts = 0;
+                              const submitInterval = setInterval(() => {
+                                  attempts++;
+                                  const submitBtn = findSubmitButton();
+                                  if (submitBtn) {
+                                      clearInterval(submitInterval);
+                                      submitBtn.click();
+                                  } else if (attempts >= 12) {
+                                      clearInterval(submitInterval);
+                                  }
+                              }, 300);
                           }, 850);
                       }
 
@@ -662,8 +690,9 @@ jobs:
                   (function() {
                       const buttons = Array.from(document.querySelectorAll('button, input[type="submit"], a.btn'));
                       const target = buttons.find(b => {
+                          if (b.offsetParent === null || b.disabled) return false;
                           const txt = (b.innerText || b.value || '').trim().toLowerCase();
-                          return txt.includes('mulai pencucian') || txt.includes('selesai pencucian') || txt.includes('selesai') || txt.includes('simpan') || txt.includes('kirim');
+                          return txt.includes('mulai pencucian') || txt.includes('selesai pencucian') || txt.includes('selesaikan pencucian') || txt.includes('selesai') || txt.includes('simpan') || txt.includes('kirim');
                       });
                       if (target) {
                           target.click();
