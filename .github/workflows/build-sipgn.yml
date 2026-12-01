@@ -49,7 +49,7 @@ jobs:
                   CODE_SIGNING_ALLOWED: "NO"
                   GENERATE_INFOPLIST_FILE: "YES"
                   CURRENT_PROJECT_VERSION: "1"
-                  MARKETING_VERSION: "4.0"
+                  MARKETING_VERSION: "4.1"
                   INFOPLIST_KEY_CFBundleDisplayName: "POP SIPGN"
                   INFOPLIST_KEY_NSCameraUsageDescription: "Digunakan untuk mengambil foto dokumentasi ompreng."
                   INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Digunakan untuk memilih foto ompreng dari galeri."
@@ -166,7 +166,7 @@ jobs:
                                       HStack(spacing: 10) {
                                           ProgressView()
                                               .tint(.white)
-                                          Text("Auto-Batch Berjalan (\(batchProcessedCount) selesai)...")
+                                          Text("Auto-Batch (\(batchProcessedCount) sekolah selesai)...")
                                               .font(.system(size: 13, weight: .bold))
                                               .foregroundColor(.white)
                                           Spacer()
@@ -479,7 +479,7 @@ jobs:
                       DispatchQueue.main.async { triggerAutoLogin = false }
                   }
                   if triggerSmartFill {
-                      uiViewController.smartFillAndAutoSubmit(isAfterWash: activePhase == .setelahCuci, photoBase64: photoBase64, onStatus: onStatus)
+                      uiViewController.smartFillAndAutoSubmit(isAfterWash: activePhase == .setelahCuci, photoBase64: photoBase64, autoBackAfterSubmit: false, onStatus: onStatus)
                       DispatchQueue.main.async { triggerSmartFill = false }
                   }
                   if triggerClickSelesai {
@@ -669,7 +669,7 @@ jobs:
 
               private func startBatchLoop() {
                   batchTimer?.invalidate()
-                  batchTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: true) { [weak self] _ in
+                  batchTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
                       self?.stepBatch()
                   }
               }
@@ -683,11 +683,27 @@ jobs:
                       const buttons = Array.from(document.querySelectorAll('button, a, div[role="button"]'))
                           .filter(el => el.offsetParent !== null && !el.disabled);
 
+                      // 1. Cek apakah sedang di dalam form input pencucian (ada tombol Kamera)
                       const camBtn = buttons.find(b => (b.innerText || '').trim().toLowerCase().includes('kamera'));
                       if (camBtn) {
                           return 'IN_FORM';
                       }
 
+                      // 2. Cek apakah masih terjebak di halaman detail (header WO-xxx) setelah submit tapi tidak ada tombol Kamera lagi
+                      if (/WO-\\d+/i.test(bodyText) && !bodyText.includes('Pencucian Ompreng')) {
+                          const backBtn = buttons.find(b => {
+                              const rect = b.getBoundingClientRect();
+                              return rect.top < 140 && rect.left < 80 && rect.width < 65;
+                          });
+                          if (backBtn) {
+                              backBtn.click();
+                          } else {
+                              window.history.back();
+                          }
+                          return 'GOING_BACK';
+                      }
+
+                      // 3. Cek apakah sedang di halaman daftar Pencucian Ompreng (ada tombol aksi kartu)
                       const cardActionBtn = buttons.find(b => {
                           const txt = (b.innerText || '').trim().toLowerCase();
                           return txt.includes('catat selesai pencucian')
@@ -701,6 +717,7 @@ jobs:
                           return 'CLICKED_CARD';
                       }
 
+                      // 4. Cek apakah antrean sudah kosong
                       if (bodyText.includes('Tidak ada yang menunggu dicuci') || bodyText.includes('Tidak ada data')) {
                           return 'EMPTY_QUEUE';
                       }
@@ -721,14 +738,17 @@ jobs:
                           let photo = pool.isEmpty ? "" : pool[idx % pool.count]
                           self.advanceRotation?()
 
-                          self.smartFillAndAutoSubmit(isAfterWash: self.batchIsAfterWash, photoBase64: photo) { msg in
+                          self.smartFillAndAutoSubmit(isAfterWash: self.batchIsAfterWash, photoBase64: photo, autoBackAfterSubmit: true) { msg in
                               self.statusCallback?(msg)
                           }
 
-                          DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+                          DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) {
                               self.itemCompleted?()
                               self.batchBusyStep = false
                           }
+                      } else if state == "GOING_BACK" {
+                          self.idleChecks = 0
+                          self.statusCallback?("Kembali ke daftar antrean...")
                       } else if state == "CLICKED_CARD" {
                           self.idleChecks = 0
                           self.statusCallback?("Membuka sekolah berikutnya...")
@@ -782,7 +802,7 @@ jobs:
                   }
               }
 
-              func smartFillAndAutoSubmit(isAfterWash: Bool, photoBase64: String, onStatus: @escaping (String) -> Void) {
+              func smartFillAndAutoSubmit(isAfterWash: Bool, photoBase64: String, autoBackAfterSubmit: Bool, onStatus: @escaping (String) -> Void) {
                   let js = """
                   (function() {
                       let logs = [];
@@ -794,6 +814,20 @@ jobs:
                           if (el._valueTracker) el._valueTracker.setValue(last);
                           el.dispatchEvent(new Event('input', { bubbles: true }));
                           el.dispatchEvent(new Event('change', { bubbles: true }));
+                      }
+
+                      function triggerGoBack() {
+                          const allBtns = Array.from(document.querySelectorAll('button, a, div[role="button"]'))
+                              .filter(el => el.offsetParent !== null);
+                          const backBtn = allBtns.find(b => {
+                              const rect = b.getBoundingClientRect();
+                              return rect.top < 140 && rect.left < 80 && rect.width < 65;
+                          });
+                          if (backBtn) {
+                              backBtn.click();
+                          } else {
+                              window.history.back();
+                          }
                       }
 
                       function findSubmitButton() {
@@ -876,6 +910,13 @@ jobs:
                                   if (submitBtn) {
                                       clearInterval(submitInterval);
                                       submitBtn.click();
+
+                                      // Jika mode Auto Semua aktif, otomatis klik tombol kembali (<-) setelah 1.3 detik
+                                      if (\(autoBackAfterSubmit ? "true" : "false")) {
+                                          setTimeout(() => {
+                                              triggerGoBack();
+                                          }, 1300);
+                                      }
                                   } else if (attempts >= 12) {
                                       clearInterval(submitInterval);
                                   }
