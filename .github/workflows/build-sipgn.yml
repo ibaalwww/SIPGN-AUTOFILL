@@ -49,7 +49,7 @@ jobs:
                   CODE_SIGNING_ALLOWED: "NO"
                   GENERATE_INFOPLIST_FILE: "YES"
                   CURRENT_PROJECT_VERSION: "1"
-                  MARKETING_VERSION: "4.1"
+                  MARKETING_VERSION: "4.4"
                   INFOPLIST_KEY_CFBundleDisplayName: "POP SIPGN"
                   INFOPLIST_KEY_NSCameraUsageDescription: "Digunakan untuk mengambil foto dokumentasi ompreng."
                   INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Digunakan untuk memilih foto ompreng dari galeri."
@@ -89,7 +89,7 @@ jobs:
               @State private var photoRotationIndex: Int = 0
 
               @State private var triggerSmartFill = false
-              @State private var triggerClickSelesai = false
+              @State private var triggerGoBack = false
               @State private var triggerAutoLogin = false
               @State private var reloadTrigger = false
 
@@ -120,7 +120,7 @@ jobs:
                               reloadTrigger: $reloadTrigger,
                               triggerAutoLogin: $triggerAutoLogin,
                               triggerSmartFill: $triggerSmartFill,
-                              triggerClickSelesai: $triggerClickSelesai,
+                              triggerGoBack: $triggerGoBack,
                               isBatchRunning: $isBatchRunning,
                               batchProcessedCount: $batchProcessedCount,
                               photoRotationIndex: $photoRotationIndex,
@@ -190,6 +190,18 @@ jobs:
                                   } else {
                                       HStack(spacing: 6) {
                                           Button {
+                                              triggerGoBack = true
+                                          } label: {
+                                              Image(systemName: "arrow.left")
+                                                  .font(.system(size: 15, weight: .bold))
+                                                  .foregroundColor(.primary)
+                                                  .padding(.horizontal, 11)
+                                                  .padding(.vertical, 11)
+                                                  .background(Color(.systemGray5))
+                                                  .cornerRadius(10)
+                                          }
+
+                                          Button {
                                               if currentPhotoPool.isEmpty {
                                                   showBanner("Pilih dulu 4 foto '\(activePhase.rawValue)'!")
                                                   pickerTargetPhase = activePhase
@@ -217,7 +229,7 @@ jobs:
                                               } else {
                                                   batchProcessedCount = 0
                                                   isBatchRunning = true
-                                                  showBanner("Memulai Auto Semua antrean...")
+                                                  showBanner("Memulai Auto Semua (\(activePhase.rawValue))...")
                                               }
                                           } label: {
                                               HStack(spacing: 4) {
@@ -226,22 +238,10 @@ jobs:
                                               }
                                               .font(.system(size: 12.5, weight: .bold))
                                               .foregroundColor(.white)
-                                              .padding(.horizontal, 12)
+                                              .padding(.horizontal, 11)
                                               .padding(.vertical, 11)
                                               .background(Color.purple)
                                               .cornerRadius(10)
-                                          }
-
-                                          Button {
-                                              triggerClickSelesai = true
-                                          } label: {
-                                              Image(systemName: "checkmark.circle.fill")
-                                                  .font(.system(size: 16, weight: .bold))
-                                                  .foregroundColor(.white)
-                                                  .padding(.horizontal, 11)
-                                                  .padding(.vertical, 11)
-                                                  .background(Color.green)
-                                                  .cornerRadius(10)
                                           }
 
                                           Menu {
@@ -453,7 +453,7 @@ jobs:
               @Binding var reloadTrigger: Bool
               @Binding var triggerAutoLogin: Bool
               @Binding var triggerSmartFill: Bool
-              @Binding var triggerClickSelesai: Bool
+              @Binding var triggerGoBack: Bool
               @Binding var isBatchRunning: Bool
               @Binding var batchProcessedCount: Int
               @Binding var photoRotationIndex: Int
@@ -479,12 +479,12 @@ jobs:
                       DispatchQueue.main.async { triggerAutoLogin = false }
                   }
                   if triggerSmartFill {
-                      uiViewController.smartFillAndAutoSubmit(isAfterWash: activePhase == .setelahCuci, photoBase64: photoBase64, autoBackAfterSubmit: false, onStatus: onStatus)
+                      uiViewController.smartFillAndAutoSubmit(isAfterWash: activePhase == .setelahCuci, photoBase64: photoBase64, autoBackAfterSubmit: true, onStatus: onStatus)
                       DispatchQueue.main.async { triggerSmartFill = false }
                   }
-                  if triggerClickSelesai {
-                      uiViewController.clickSelesaiButton(onStatus: onStatus)
-                      DispatchQueue.main.async { triggerClickSelesai = false }
+                  if triggerGoBack {
+                      uiViewController.goBackToQueue(onStatus: onStatus)
+                      DispatchQueue.main.async { triggerGoBack = false }
                   }
 
                   uiViewController.syncBatchState(
@@ -542,10 +542,38 @@ jobs:
                   config.preferences.javaScriptCanOpenWindowsAutomatically = true
                   config.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
 
-                  let virtualCamScript = """
+                  // Inject Virtual Camera + Memory Kartu Terproses (__sipgnDoneCards)
+                  let injectedScript = """
                   (function() {
                       window.__sipgnVirtualPhotoBase64 = "";
                       window.__sipgnVirtualImage = null;
+                      window.__sipgnDoneCards = { mau: {}, selesai: {} };
+
+                      window.__sipgnGetPageSignature = function() {
+                          const txt = (document.body.innerText || '').replace(/\\s+/g, ' ');
+                          const wo = (txt.match(/WO-[A-Z0-9-]+/i) || [''])[0];
+                          const porsi = (txt.match(/(\\d+)\\s*porsi\\s*total/i) || txt.match(/(\\d+)\\s*ompreng/i) || [''])[0];
+                          const lines = (document.body.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean);
+                          const schoolLine = lines.find(l => /^(UPTD|SD|SMP|SMA|SMK|TK|KB|PAUD|POSYANDU|MIN|MIS|MTS|MAN)/i.test(l)) || '';
+                          return (wo + '|' + schoolLine + '|' + porsi).toLowerCase();
+                      };
+
+                      window.__sipgnGetCardSignature = function(btn) {
+                          let node = btn.parentElement;
+                          for (let i = 0; i < 5 && node; i++) {
+                              const t = (node.innerText || '').trim();
+                              if (/WO-[A-Z0-9-]+/i.test(t)) {
+                                  const txt = t.replace(/\\s+/g, ' ');
+                                  const wo = (txt.match(/WO-[A-Z0-9-]+/i) || [''])[0];
+                                  const porsi = (txt.match(/(\\d+)\\s*ompreng/i) || [''])[0];
+                                  const lines = t.split('\\n').map(s => s.trim()).filter(Boolean);
+                                  const schoolLine = lines.find(l => /^(UPTD|SD|SMP|SMA|SMK|TK|KB|PAUD|POSYANDU|MIN|MIS|MTS|MAN)/i.test(l)) || '';
+                                  return (wo + '|' + schoolLine + '|' + porsi).toLowerCase();
+                              }
+                              node = node.parentElement;
+                          }
+                          return '';
+                      };
 
                       window.__setSipgnVirtualPhoto = function(b64) {
                           window.__sipgnVirtualPhotoBase64 = b64;
@@ -555,6 +583,70 @@ jobs:
                               window.__sipgnVirtualImage = img;
                           };
                           img.src = 'data:image/jpeg;base64,' + b64;
+                      };
+
+                      window.__sipgnFireClick = function(el) {
+                          if (!el) return false;
+                          ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(evtName => {
+                              el.dispatchEvent(new MouseEvent(evtName, { bubbles: true, cancelable: true, view: window }));
+                          });
+                          if (typeof el.click === 'function') el.click();
+                          return true;
+                      };
+
+                      window.__sipgnGoBack = function() {
+                          const bodyText = document.body.innerText || '';
+                          if (bodyText.includes('Pencucian Ompreng')) return false;
+
+                          const allEls = Array.from(document.querySelectorAll('*')).filter(el => el.offsetParent !== null);
+                          const woEl = allEls.find(el => el.children.length === 0 && /^WO-\\d+/i.test((el.innerText || '').trim()));
+
+                          if (woEl) {
+                              const woRect = woEl.getBoundingClientRect();
+                              const candidates = Array.from(document.querySelectorAll('button, a, div[role="button"], span, svg'))
+                                  .filter(el => el.offsetParent !== null)
+                                  .map(el => ({ el, rect: el.getBoundingClientRect() }))
+                                  .filter(item =>
+                                      item.rect.left < woRect.left &&
+                                      item.rect.right <= woRect.left + 12 &&
+                                      item.rect.width > 10 &&
+                                      item.rect.width < 90 &&
+                                      Math.abs((item.rect.top + item.rect.height / 2) - (woRect.top + woRect.height / 2)) < 45
+                                  )
+                                  .sort((a, b) => a.rect.left - b.rect.left);
+
+                              if (candidates.length > 0) {
+                                  const target = candidates[0].el.closest('button, a, div[role="button"]') || candidates[0].el;
+                                  window.__sipgnFireClick(target);
+                                  return true;
+                              }
+                          }
+
+                          const topLeftBtn = Array.from(document.querySelectorAll('button, a, div[role="button"]'))
+                              .filter(el => el.offsetParent !== null)
+                              .find(el => {
+                                  const r = el.getBoundingClientRect();
+                                  return r.top >= 40 && r.top <= 240 && r.left < 85 && r.width > 12 && r.width < 85;
+                              });
+                          if (topLeftBtn) {
+                              window.__sipgnFireClick(topLeftBtn);
+                              return true;
+                          }
+
+                          const bottomNavPencucian = Array.from(document.querySelectorAll('button, a, div[role="button"]'))
+                              .filter(el => el.offsetParent !== null)
+                              .find(el => {
+                                  const r = el.getBoundingClientRect();
+                                  const txt = (el.innerText || '').trim().toLowerCase();
+                                  return r.top > window.innerHeight - 130 && txt === 'pencucian';
+                              });
+                          if (bottomNavPencucian) {
+                              window.__sipgnFireClick(bottomNavPencucian);
+                              return true;
+                          }
+
+                          window.history.back();
+                          return true;
                       };
 
                       const origGetUserMedia = navigator.mediaDevices && navigator.mediaDevices.getUserMedia
@@ -595,7 +687,7 @@ jobs:
                       }
                   })();
                   """
-                  let userScript = WKUserScript(source: virtualCamScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+                  let userScript = WKUserScript(source: injectedScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
                   config.userContentController.addUserScript(userScript)
 
                   let prefs = WKWebpagePreferences()
@@ -634,7 +726,14 @@ jobs:
               }
 
               func reloadPage() {
+                  webView.evaluateJavaScript("window.__sipgnDoneCards = { mau: {}, selesai: {} };") { _, _ in }
                   webView.reloadFromOrigin()
+              }
+
+              func goBackToQueue(onStatus: @escaping (String) -> Void) {
+                  webView.evaluateJavaScript("window.__sipgnGoBack ? window.__sipgnGoBack() : window.history.back();") { _, _ in
+                      DispatchQueue.main.async { onStatus("Kembali...") }
+                  }
               }
 
               func syncBatchState(
@@ -659,6 +758,7 @@ jobs:
                       batchActive = true
                       batchBusyStep = false
                       idleChecks = 0
+                      webView.evaluateJavaScript("window.__sipgnDoneCards = { mau: {}, selesai: {} };") { _, _ in }
                       startBatchLoop()
                   } else if !isRunning && batchActive {
                       batchActive = false
@@ -677,8 +777,13 @@ jobs:
               private func stepBatch() {
                   guard batchActive, !batchBusyStep else { return }
 
+                  let isAfter = batchIsAfterWash ? "true" : "false"
+
                   let inspectJS = """
                   (function() {
+                      const isAfterWash = \(isAfter);
+                      const phaseKey = isAfterWash ? 'selesai' : 'mau';
+                      const doneMap = (window.__sipgnDoneCards && window.__sipgnDoneCards[phaseKey]) ? window.__sipgnDoneCards[phaseKey] : {};
                       const bodyText = document.body.innerText || '';
                       const buttons = Array.from(document.querySelectorAll('button, a, div[role="button"]'))
                           .filter(el => el.offsetParent !== null && !el.disabled);
@@ -686,40 +791,82 @@ jobs:
                       // 1. Cek apakah sedang di dalam form input pencucian (ada tombol Kamera)
                       const camBtn = buttons.find(b => (b.innerText || '').trim().toLowerCase().includes('kamera'));
                       if (camBtn) {
+                          const sig = window.__sipgnGetPageSignature ? window.__sipgnGetPageSignature() : '';
+                          // Jika halaman detail ini ternyata kartu yang baru saja selesai (cache), langsung pulang
+                          if (sig && doneMap[sig]) {
+                              if (window.__sipgnGoBack) window.__sipgnGoBack();
+                              return 'GOING_BACK';
+                          }
                           return 'IN_FORM';
                       }
 
-                      // 2. Cek apakah masih terjebak di halaman detail (header WO-xxx) setelah submit tapi tidak ada tombol Kamera lagi
+                      // 2. Cek apakah masih di halaman detail (WO-xxx) setelah submit tapi form sudah tertutup
                       if (/WO-\\d+/i.test(bodyText) && !bodyText.includes('Pencucian Ompreng')) {
-                          const backBtn = buttons.find(b => {
-                              const rect = b.getBoundingClientRect();
-                              return rect.top < 140 && rect.left < 80 && rect.width < 65;
-                          });
-                          if (backBtn) {
-                              backBtn.click();
+                          if (window.__sipgnGoBack) {
+                              window.__sipgnGoBack();
                           } else {
                               window.history.back();
                           }
                           return 'GOING_BACK';
                       }
 
-                      // 3. Cek apakah sedang di halaman daftar Pencucian Ompreng (ada tombol aksi kartu)
-                      const cardActionBtn = buttons.find(b => {
-                          const txt = (b.innerText || '').trim().toLowerCase();
-                          return txt.includes('catat selesai pencucian')
-                              || txt.includes('catat mulai pencucian')
-                              || txt.includes('mulai pencucian ->')
-                              || txt.includes('selesai pencucian ->')
-                              || txt.includes('catat pencucian');
-                      });
-                      if (cardActionBtn) {
-                          cardActionBtn.click();
-                          return 'CLICKED_CARD';
-                      }
+                      // 3. Jika berada di halaman daftar "Pencucian Ompreng"
+                      if (bodyText.includes('Pencucian Ompreng')) {
+                          const desiredTabName = isAfterWash ? 'sedang dicuci' : 'belum dicuci';
+                          const wrongCardIndicator = isAfterWash ? 'mulai pencucian' : 'catat selesai pencucian';
 
-                      // 4. Cek apakah antrean sudah kosong
-                      if (bodyText.includes('Tidak ada yang menunggu dicuci') || bodyText.includes('Tidak ada data')) {
-                          return 'EMPTY_QUEUE';
+                          // Jika web otomatis me-redirect ke tab yang salah, paksa klik tab yang seharusnya & trigger refresh data
+                          if (bodyText.toLowerCase().includes(wrongCardIndicator)) {
+                              const tabBtn = buttons.find(b => (b.innerText || '').trim().toLowerCase() === desiredTabName);
+                              if (tabBtn) {
+                                  window.__sipgnFireClick ? window.__sipgnFireClick(tabBtn) : tabBtn.click();
+                                  return 'SWITCHED_TAB';
+                              }
+                          }
+
+                          if (!isAfterWash && bodyText.includes('Tidak ada yang menunggu dicuci')) {
+                              return 'EMPTY_QUEUE';
+                          }
+                          if (isAfterWash && (bodyText.includes('Tidak ada yang sedang dicuci') || bodyText.includes('Tidak ada data'))) {
+                              return 'EMPTY_QUEUE';
+                          }
+
+                          // Ambil semua tombol kartu di tab aktif
+                          const cardBtns = buttons.filter(b => {
+                              const txt = (b.innerText || '').trim().toLowerCase();
+                              if (isAfterWash) {
+                                  return txt.includes('catat selesai pencucian') || txt.includes('selesai pencucian');
+                              } else {
+                                  return txt.includes('mulai pencucian') || txt.includes('catat mulai pencucian');
+                              }
+                          });
+
+                          // Filter keluar kartu yang sudah pernah disubmit dalam sesi ini (anti-cache duplikat)
+                          const freshCardBtn = cardBtns.find(b => {
+                              const sig = window.__sipgnGetCardSignature ? window.__sipgnGetCardSignature(b) : '';
+                              return !sig || !doneMap[sig];
+                          });
+
+                          if (freshCardBtn) {
+                              window.__sipgnFireClick ? window.__sipgnFireClick(freshCardBtn) : freshCardBtn.click();
+                              return 'CLICKED_CARD';
+                          }
+
+                          // Jika semua kartu yang terlihat di layar sudah pernah dikerjakan tapi belum hilang dari cache,
+                          // paksa klik tab aktif untuk memicu refetch data terbaru dari server
+                          if (cardBtns.length > 0) {
+                              const tabBtn = buttons.find(b => (b.innerText || '').trim().toLowerCase() === desiredTabName);
+                              if (tabBtn) {
+                                  window.__sipgnFireClick ? window.__sipgnFireClick(tabBtn) : tabBtn.click();
+                              }
+                              return 'REFRESHING_CACHED_LIST';
+                          }
+
+                          const tabBtn = buttons.find(b => (b.innerText || '').trim().toLowerCase() === desiredTabName);
+                          if (tabBtn) {
+                              window.__sipgnFireClick ? window.__sipgnFireClick(tabBtn) : tabBtn.click();
+                              return 'ENSURING_TAB';
+                          }
                       }
 
                       return 'WAITING';
@@ -742,9 +889,23 @@ jobs:
                               self.statusCallback?(msg)
                           }
 
-                          DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) {
+                          DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
                               self.itemCompleted?()
                               self.batchBusyStep = false
+                          }
+                      } else if state == "SWITCHED_TAB" || state == "ENSURING_TAB" {
+                          self.idleChecks = 0
+                          self.statusCallback?(self.batchIsAfterWash ? "Membuka tab Sedang Dicuci..." : "Kembali ke tab Belum Dicuci...")
+                      } else if state == "REFRESHING_CACHED_LIST" {
+                          self.idleChecks += 1
+                          self.statusCallback?("Menyegarkan daftar antrean...")
+                          if self.idleChecks >= 5 {
+                              self.batchActive = false
+                              self.batchTimer?.invalidate()
+                              self.batchTimer = nil
+                              DispatchQueue.main.async {
+                                  self.batchFinished?("Semua sekolah di antrean sudah selesai!")
+                              }
                           }
                       } else if state == "GOING_BACK" {
                           self.idleChecks = 0
@@ -806,6 +967,8 @@ jobs:
                   let js = """
                   (function() {
                       let logs = [];
+                      const isAfterWash = \(isAfterWash ? "true" : "false");
+                      const phaseKey = isAfterWash ? 'selesai' : 'mau';
 
                       function setVal(el, val) {
                           if (!el) return;
@@ -816,26 +979,12 @@ jobs:
                           el.dispatchEvent(new Event('change', { bubbles: true }));
                       }
 
-                      function triggerGoBack() {
-                          const allBtns = Array.from(document.querySelectorAll('button, a, div[role="button"]'))
-                              .filter(el => el.offsetParent !== null);
-                          const backBtn = allBtns.find(b => {
-                              const rect = b.getBoundingClientRect();
-                              return rect.top < 140 && rect.left < 80 && rect.width < 65;
-                          });
-                          if (backBtn) {
-                              backBtn.click();
-                          } else {
-                              window.history.back();
-                          }
-                      }
-
                       function findSubmitButton() {
                           const buttons = Array.from(document.querySelectorAll('button, input[type="submit"], a.btn'));
                           return buttons.find(b => {
                               if (b.offsetParent === null || b.disabled) return false;
                               const txt = (b.innerText || b.value || '').trim().toLowerCase();
-                              if (\(isAfterWash ? "true" : "false")) {
+                              if (isAfterWash) {
                                   return txt.includes('pencucian selesai')
                                       || txt.includes('selesai pencucian')
                                       || txt.includes('selesaikan pencucian')
@@ -909,13 +1058,19 @@ jobs:
                                   const submitBtn = findSubmitButton();
                                   if (submitBtn) {
                                       clearInterval(submitInterval);
+
+                                      // Tandai identitas kartu ini sebagai SUDAH DIKERJAKAN sebelum submit
+                                      const sig = window.__sipgnGetPageSignature ? window.__sipgnGetPageSignature() : '';
+                                      if (sig && window.__sipgnDoneCards && window.__sipgnDoneCards[phaseKey]) {
+                                          window.__sipgnDoneCards[phaseKey][sig] = true;
+                                      }
+
                                       submitBtn.click();
 
-                                      // Jika mode Auto Semua aktif, otomatis klik tombol kembali (<-) setelah 1.3 detik
                                       if (\(autoBackAfterSubmit ? "true" : "false")) {
                                           setTimeout(() => {
-                                              triggerGoBack();
-                                          }, 1300);
+                                              if (window.__sipgnGoBack) window.__sipgnGoBack();
+                                          }, 1450);
                                       }
                                   } else if (attempts >= 12) {
                                       clearInterval(submitInterval);
@@ -925,33 +1080,6 @@ jobs:
                       }
 
                       return logs.length > 0 ? logs.join(' | ') : 'Scroll ke form pencucian lalu coba lagi';
-                  })();
-                  """
-                  webView.evaluateJavaScript(js) { res, _ in
-                      if let msg = res as? String { DispatchQueue.main.async { onStatus(msg) } }
-                  }
-              }
-
-              func clickSelesaiButton(onStatus: @escaping (String) -> Void) {
-                  let js = """
-                  (function() {
-                      const buttons = Array.from(document.querySelectorAll('button, input[type="submit"], a.btn'));
-                      const target = buttons.find(b => {
-                          if (b.offsetParent === null || b.disabled) return false;
-                          const txt = (b.innerText || b.value || '').trim().toLowerCase();
-                          return txt.includes('mulai pencucian')
-                              || txt.includes('pencucian selesai')
-                              || txt.includes('selesai pencucian')
-                              || txt.includes('selesaikan pencucian')
-                              || txt === 'selesai'
-                              || txt.includes('simpan')
-                              || txt.includes('kirim');
-                      });
-                      if (target) {
-                          target.click();
-                          return 'Tombol "' + (target.innerText || '').trim() + '" diklik!';
-                      }
-                      return 'Tombol kirim tidak ditemukan';
                   })();
                   """
                   webView.evaluateJavaScript(js) { res, _ in
